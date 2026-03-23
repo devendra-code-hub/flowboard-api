@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' https: wss: data:;">
+<title>FlowBoard — Real-Time Chat & Tasks</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#0f1117;--surface:#16181f;--surface2:#1e2028;--surface3:#252830;--border:#2e3040;--accent:#6c63ff;--green:#43d98c;--yellow:#ffd166;--red:#ef5350;--text:#eaeaf0;--muted:#6b6e85;--mono:'IBM Plex Mono',monospace;--sans:'DM Sans',sans-serif}
+html,body{height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);display:flex;flex-direction:column}
+#authScreen{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:100}
+.auth-card{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:40px;width:100%;max-width:400px}
+.auth-logo{font-family:var(--mono);font-size:1.4rem;font-weight:600;color:var(--accent);margin-bottom:6px}
+.auth-sub{font-size:.85rem;color:var(--muted);margin-bottom:28px}
+.auth-tabs{display:flex;gap:4px;background:var(--surface2);border-radius:8px;padding:4px;margin-bottom:20px}
+.auth-tab{flex:1;padding:8px;text-align:center;border-radius:6px;border:none;background:transparent;color:var(--muted);cursor:pointer;font-family:var(--sans);font-size:.85rem;font-weight:500;transition:.2s}
+.auth-tab.active{background:var(--surface3);color:var(--text)}
+.afield{margin-bottom:12px}
+.afield input{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:11px 14px;color:var(--text);font-family:var(--sans);font-size:.9rem;outline:none;transition:.2s}
+.afield input:focus{border-color:var(--accent)}
+.afield input::placeholder{color:var(--muted)}
+.btn-auth{width:100%;padding:12px;border-radius:8px;border:none;background:var(--accent);color:#fff;font-family:var(--sans);font-weight:600;font-size:.9rem;cursor:pointer;transition:.2s;margin-top:4px}
+.btn-auth:hover{background:#574fd6}
+.auth-msg{font-size:.8rem;text-align:center;padding:8px;border-radius:6px;margin-top:10px;display:none}
+.auth-msg.err{background:rgba(239,83,80,.12);color:var(--red);display:block}
+.auth-msg.ok{background:rgba(67,217,140,.12);color:var(--green);display:block}
+#app{display:none;height:100vh;flex-direction:column}
+#app.visible{display:flex}
+.topbar{height:52px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 16px;flex-shrink:0}
+.topbar-logo{font-family:var(--mono);font-weight:600;font-size:1rem;color:var(--accent)}
+.topbar-right{display:flex;align-items:center;gap:12px}
+.online-badge{font-size:.75rem;color:var(--green);font-family:var(--mono);display:flex;align-items:center;gap:5px}
+.online-dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green)}
+.user-chip{font-size:.8rem;background:var(--surface2);border:1px solid var(--border);border-radius:20px;padding:4px 12px;color:var(--muted)}
+.btn-logout{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:6px;padding:4px 10px;font-size:.75rem;cursor:pointer;font-family:var(--sans)}
+.btn-logout:hover{border-color:var(--red);color:var(--red)}
+.view-tabs{display:flex;background:var(--surface);border-bottom:1px solid var(--border);padding:0 16px;flex-shrink:0}
+.view-tab{padding:10px 20px;border:none;background:transparent;color:var(--muted);font-family:var(--sans);font-size:.85rem;font-weight:500;cursor:pointer;border-bottom:2px solid transparent;transition:.2s}
+.view-tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+.main{flex:1;overflow:hidden;display:flex}
+#chatView{display:flex;width:100%;height:100%}
+#taskView{display:none;width:100%;height:100%;overflow-y:auto;padding:20px}
+.sidebar{width:200px;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0}
+.sidebar-label{padding:12px 12px 6px;font-size:.7rem;font-family:var(--mono);color:var(--muted);letter-spacing:.1em;text-transform:uppercase}
+.channel-item{padding:7px 14px;border-radius:6px;margin:1px 6px;cursor:pointer;font-size:.875rem;color:var(--muted);transition:.15s}
+.channel-item:hover{background:var(--surface2);color:var(--text)}
+.channel-item.active{background:var(--surface2);color:var(--text)}
+.online-list{padding:6px;overflow-y:auto}
+.online-user{padding:5px 8px;font-size:.8rem;color:var(--muted);display:flex;align-items:center;gap:7px}
+.online-user .odot{width:7px;height:7px;border-radius:50%;background:var(--green);flex-shrink:0}
+.chat-main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.chat-header{padding:12px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
+.chat-ch-name{font-weight:600;font-size:.95rem}
+.typing-ind{font-size:.75rem;color:var(--muted);font-style:italic;min-height:18px}
+.messages{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:2px}
+.messages::-webkit-scrollbar{width:4px}
+.messages::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px}
+.msg{padding:4px 8px;border-radius:6px}
+.msg:hover{background:var(--surface2)}
+.msg-hdr{display:flex;align-items:baseline;gap:8px;margin-bottom:2px}
+.msg-author{font-weight:600;font-size:.85rem;color:var(--accent)}
+.msg-author.self{color:var(--green)}
+.msg-time{font-size:.7rem;color:var(--muted);font-family:var(--mono)}
+.msg-body{font-size:.88rem;line-height:1.55;word-break:break-word}
+.chat-input-area{padding:12px 16px;border-top:1px solid var(--border);flex-shrink:0}
+.chat-input-row{display:flex;gap:8px;align-items:flex-end}
+.chat-input{flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:10px 14px;color:var(--text);font-family:var(--sans);font-size:.88rem;resize:none;outline:none;max-height:100px;min-height:40px;transition:.2s;line-height:1.4}
+.chat-input:focus{border-color:var(--accent)}
+.chat-input::placeholder{color:var(--muted)}
+.btn-send{background:var(--accent);border:none;border-radius:8px;color:#fff;width:38px;height:38px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:.2s}
+.btn-send:hover{background:#574fd6}
+.board-hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
+.board-title{font-size:1.1rem;font-weight:700}
+.btn-new{background:var(--accent);border:none;color:#fff;border-radius:8px;padding:8px 16px;font-family:var(--sans);font-size:.85rem;font-weight:600;cursor:pointer}
+.btn-new:hover{background:#574fd6}
+.kanban{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;align-items:start}
+.column{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.col-hdr{padding:12px 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border)}
+.col-title{font-size:.8rem;font-weight:600;font-family:var(--mono);letter-spacing:.06em;text-transform:uppercase}
+.col-cnt{background:var(--surface2);border-radius:10px;padding:2px 8px;font-size:.72rem;font-family:var(--mono);color:var(--muted)}
+.col-todo .col-title{color:var(--muted)}
+.col-inp .col-title{color:var(--yellow)}
+.col-done .col-title{color:var(--green)}
+.task-list{padding:10px;min-height:60px;display:flex;flex-direction:column;gap:8px}
+.task-card{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px;transition:.15s}
+.task-card:hover{border-color:var(--accent);transform:translateY(-1px)}
+.task-title{font-size:.88rem;font-weight:600;margin-bottom:6px;line-height:1.3}
+.task-desc{font-size:.78rem;color:var(--muted);margin-bottom:8px;line-height:1.4}
+.task-meta{display:flex;align-items:center;justify-content:space-between}
+.pbadge{font-size:.68rem;font-family:var(--mono);padding:2px 7px;border-radius:4px;font-weight:600}
+.p-low{background:rgba(67,217,140,.12);color:var(--green)}
+.p-medium{background:rgba(255,209,102,.12);color:var(--yellow)}
+.p-high{background:rgba(239,83,80,.12);color:var(--red)}
+.task-ass{font-size:.75rem;color:var(--muted)}
+.task-acts{display:flex;gap:4px;margin-top:8px}
+.tbtn{flex:1;padding:5px;border-radius:5px;border:1px solid var(--border);background:transparent;color:var(--muted);font-size:.72rem;cursor:pointer;font-family:var(--sans);transition:.15s}
+.tbtn:hover{border-color:var(--accent);color:var(--accent)}
+.tbtn-del:hover{border-color:var(--red) !important;color:var(--red) !important}
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:200;backdrop-filter:blur(4px)}
+.modal-overlay.open{display:flex}
+.modal{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:28px;width:100%;max-width:440px}
+.modal-title{font-size:1rem;font-weight:700;margin-bottom:20px}
+.mfield{margin-bottom:14px}
+.mfield label{display:block;font-size:.78rem;color:var(--muted);margin-bottom:5px;font-family:var(--mono)}
+.mfield input,.mfield textarea,.mfield select{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;color:var(--text);font-family:var(--sans);font-size:.875rem;outline:none;transition:.2s}
+.mfield textarea{resize:vertical;min-height:70px}
+.mfield input:focus,.mfield textarea:focus,.mfield select:focus{border-color:var(--accent)}
+.modal-acts{display:flex;gap:8px;justify-content:flex-end;margin-top:4px}
+.btn-cancel{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:8px;padding:8px 16px;font-family:var(--sans);font-size:.85rem;cursor:pointer}
+.btn-submit{background:var(--accent);border:none;color:#fff;border-radius:8px;padding:8px 18px;font-family:var(--sans);font-size:.85rem;font-weight:600;cursor:pointer}
+.empty{text-align:center;padding:30px;color:var(--muted);font-size:.85rem}
+</style>
+</head>
+<body>
+<div id="authScreen">
+  <div class="auth-card">
+    <div class="auth-logo">⬡ FlowBoard</div>
+    <div class="auth-sub">Real-time chat &amp; task management</div>
+    <div class="auth-tabs">
+      <button class="auth-tab active" onclick="switchTab('login')">Login</button>
+      <button class="auth-tab" onclick="switchTab('register')">Register</button>
+    </div>
+    <div id="loginF">
+      <div class="afield"><input type="email" id="lEmail" placeholder="Email"/></div>
+      <div class="afield"><input type="password" id="lPass" placeholder="Password"/></div>
+      <button class="btn-auth" onclick="login()">Login →</button>
+    </div>
+    <div id="registerF" style="display:none">
+      <div class="afield"><input type="text" id="rUser" placeholder="Username (min 3 chars)"/></div>
+      <div class="afield"><input type="email" id="rEmail" placeholder="Email"/></div>
+      <div class="afield"><input type="password" id="rPass" placeholder="Password (min 6 chars)"/></div>
+      <button class="btn-auth" onclick="register()">Create Account →</button>
+    </div>
+    <div id="authMsg" class="auth-msg"></div>
+  </div>
+</div>
+<div id="app">
+  <div class="topbar">
+    <div class="topbar-logo">⬡ FlowBoard</div>
+    <div class="topbar-right">
+      <div class="online-badge"><div class="online-dot"></div><span id="onlineCount">0 online</span></div>
+      <div class="user-chip" id="userChip">—</div>
+      <button class="btn-logout" onclick="logout()">logout</button>
+    </div>
+  </div>
+  <div class="view-tabs">
+    <button class="view-tab active" id="vChat" onclick="showView('chat')">💬 Chat</button>
+    <button class="view-tab" id="vTasks" onclick="showView('tasks')">✅ Tasks</button>
+  </div>
+  <div class="main">
+    <div id="chatView">
+      <div class="sidebar">
+        <div class="sidebar-label">Channels</div>
+        <div class="channel-item active" onclick="joinCh('general')"># general</div>
+        <div class="channel-item" onclick="joinCh('dev')"># dev</div>
+        <div class="channel-item" onclick="joinCh('design')"># design</div>
+        <div class="channel-item" onclick="joinCh('random')"># random</div>
+        <div class="sidebar-label" style="margin-top:auto">Online</div>
+        <div class="online-list" id="onlineList"></div>
+      </div>
+      <div class="chat-main">
+        <div class="chat-header">
+          <div class="chat-ch-name"># <span id="chName">general</span></div>
+          <div class="typing-ind" id="typingInd"></div>
+        </div>
+        <div class="messages" id="messages"><div class="empty">No messages yet. Say hello! 👋</div></div>
+        <div class="chat-input-area">
+          <div class="chat-input-row">
+            <textarea class="chat-input" id="msgIn" placeholder="Message #general..." rows="1"
+              onkeydown="msgKey(event)" oninput="doTyping()"></textarea>
+            <button class="btn-send" onclick="sendMsg()">➤</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="taskView">
+      <div class="board-hdr">
+        <div class="board-title">Task Board</div>
+        <button class="btn-new" onclick="openModal()">+ New Task</button>
+      </div>
+      <div class="kanban">
+        <div class="column col-todo"><div class="col-hdr"><span class="col-title">Todo</span><span class="col-cnt" id="cnt-todo">0</span></div><div class="task-list" id="tl-todo"></div></div>
+        <div class="column col-inp"><div class="col-hdr"><span class="col-title">In Progress</span><span class="col-cnt" id="cnt-inprogress">0</span></div><div class="task-list" id="tl-inprogress"></div></div>
+        <div class="column col-done"><div class="col-hdr"><span class="col-title">Done</span><span class="col-cnt" id="cnt-done">0</span></div><div class="task-list" id="tl-done"></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="modal-overlay" id="taskModal">
+  <div class="modal">
+    <div class="modal-title">Create New Task</div>
+    <div class="mfield"><label>Title *</label><input type="text" id="tTitle" placeholder="Task title..."/></div>
+    <div class="mfield"><label>Description</label><textarea id="tDesc" placeholder="Optional..."></textarea></div>
+    <div class="mfield"><label>Assignee</label><input type="text" id="tAss" placeholder="Assign to..."/></div>
+    <div class="mfield"><label>Priority</label><select id="tPrio"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option></select></div>
+    <div class="modal-acts">
+      <button class="btn-cancel" onclick="closeModal()">Cancel</button>
+      <button class="btn-submit" onclick="createTask()">Create Task</button>
+    </div>
+  </div>
+</div>
+<script>
+let token=localStorage.getItem('fb_token')||'', username=localStorage.getItem('fb_username')||'';
+let socket=null, curCh='general', typTimer=null, tasks=[];
+
+function switchTab(t){
+  document.querySelectorAll('.auth-tab').forEach((el,i)=>el.classList.toggle('active',(i===0&&t==='login')||(i===1&&t==='register')));
+  document.getElementById('loginF').style.display=t==='login'?'block':'none';
+  document.getElementById('registerF').style.display=t==='register'?'block':'none';
+  document.getElementById('authMsg').className='auth-msg';
+}
+function authMsg(m,t){const e=document.getElementById('authMsg');e.textContent=m;e.className=`auth-msg ${t}`;}
+async function register(){
+  const u=document.getElementById('rUser').value.trim(),e=document.getElementById('rEmail').value.trim(),p=document.getElementById('rPass').value;
+  if(!u||!e||!p)return authMsg('All fields required','err');
+  try{const r=await fetch('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u,email:e,password:p})});const d=await r.json();if(!r.ok)return authMsg(d.error||'Failed','err');go(d.token,d.username);}catch{authMsg('Network error','err');}
+}
+async function login(){
+  const e=document.getElementById('lEmail').value.trim(),p=document.getElementById('lPass').value;
+  if(!e||!p)return authMsg('Fill all fields','err');
+  try{const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:e,password:p})});const d=await r.json();if(!r.ok)return authMsg(d.error||'Failed','err');go(d.token,d.username);}catch{authMsg('Network error','err');}
+}
+function go(t,u){
+  token=t;username=u;localStorage.setItem('fb_token',t);localStorage.setItem('fb_username',u);
+  document.getElementById('authScreen').style.display='none';
+  document.getElementById('app').classList.add('visible');
+  document.getElementById('userChip').textContent=username;
+  initSock();loadMsgs(curCh);loadTasks();
+}
+function logout(){
+  token='';username='';localStorage.removeItem('fb_token');localStorage.removeItem('fb_username');
+  if(socket)socket.disconnect();
+  document.getElementById('app').classList.remove('visible');
+  document.getElementById('authScreen').style.display='flex';
+}
+function initSock(){
+  socket=io({auth:{token}});
+  socket.on('connect',()=>socket.emit('join_channel',curCh));
+  socket.on('online_users',us=>{
+    document.getElementById('onlineCount').textContent=`${us.length} online`;
+    document.getElementById('onlineList').innerHTML=us.map(u=>`<div class="online-user"><div class="odot"></div>${esc(u.username)}</div>`).join('');
+  });
+  socket.on('new_message',m=>{if(m.channel===curCh)addMsg(m);});
+  socket.on('user_typing',d=>{document.getElementById('typingInd').textContent=(d.isTyping&&d.username!==username)?`${d.username} is typing...`:'';});
+  socket.on('task_update',d=>{
+    if(d.type==='created'||d.type==='moved'){const i=tasks.findIndex(t=>t._id===d.task._id);if(i>=0)tasks[i]=d.task;else tasks.unshift(d.task);}
+    else if(d.type==='deleted')tasks=tasks.filter(t=>t._id!==d.taskId);
+    renderTasks();
+  });
+}
+function showView(v){
+  document.getElementById('vChat').classList.toggle('active',v==='chat');
+  document.getElementById('vTasks').classList.toggle('active',v==='tasks');
+  document.getElementById('chatView').style.display=v==='chat'?'flex':'none';
+  document.getElementById('taskView').style.display=v==='tasks'?'block':'none';
+}
+function joinCh(ch){
+  curCh=ch;
+  document.querySelectorAll('.channel-item').forEach(el=>el.classList.toggle('active',el.textContent.trim()===`# ${ch}`));
+  document.getElementById('chName').textContent=ch;
+  document.querySelector('.chat-input').placeholder=`Message #${ch}...`;
+  document.getElementById('messages').innerHTML='<div class="empty">Loading...</div>';
+  if(socket)socket.emit('join_channel',ch);
+  loadMsgs(ch);
+}
+async function loadMsgs(ch){
+  try{const r=await fetch(`/api/messages/${ch}`,{headers:{'Authorization':`Bearer ${token}`}});const ms=await r.json();const c=document.getElementById('messages');if(!ms.length){c.innerHTML='<div class="empty">No messages yet 👋</div>';return;}c.innerHTML='';ms.forEach(m=>addMsg(m,false));c.scrollTop=c.scrollHeight;}catch(e){console.error(e);}
+}
+function addMsg(m,scroll=true){
+  const c=document.getElementById('messages');const empty=c.querySelector('.empty');if(empty)empty.remove();
+  const self=m.authorName===username,time=new Date(m.createdAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  const d=document.createElement('div');d.className='msg';
+  d.innerHTML=`<div class="msg-hdr"><span class="msg-author ${self?'self':''}">${esc(m.authorName)}</span><span class="msg-time">${time}</span></div><div class="msg-body">${esc(m.content)}</div>`;
+  c.appendChild(d);if(scroll)c.scrollTop=c.scrollHeight;
+}
+function msgKey(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMsg();}}
+function sendMsg(){const i=document.getElementById('msgIn'),c=i.value.trim();if(!c||!socket)return;socket.emit('send_message',{content:c,channel:curCh});i.value='';socket.emit('typing',{channel:curCh,isTyping:false});}
+function doTyping(){if(!socket)return;socket.emit('typing',{channel:curCh,isTyping:true});clearTimeout(typTimer);typTimer=setTimeout(()=>socket.emit('typing',{channel:curCh,isTyping:false}),1500);}
+async function loadTasks(){try{const r=await fetch('/api/tasks',{headers:{'Authorization':`Bearer ${token}`}});tasks=await r.json();renderTasks();}catch(e){console.error(e);}}
+function renderTasks(){
+  ['todo','inprogress','done'].forEach(s=>{
+    const col=document.getElementById(`tl-${s}`),f=tasks.filter(t=>t.status===s);
+    document.getElementById(`cnt-${s}`).textContent=f.length;
+    if(!f.length){col.innerHTML='<div class="empty">No tasks</div>';return;}
+    col.innerHTML=f.map(t=>`<div class="task-card"><div class="task-title">${esc(t.title)}</div>${t.description?`<div class="task-desc">${esc(t.description)}</div>`:''}<div class="task-meta"><span class="pbadge p-${t.priority}">${t.priority}</span><span class="task-ass">${esc(t.assignee||'Unassigned')}</span></div><div class="task-acts">${s!=='todo'?`<button class="tbtn" onclick="moveTask('${t._id}','${prev(s)}')">← Back</button>`:''} ${s!=='done'?`<button class="tbtn" onclick="moveTask('${t._id}','${next(s)}')">→ Next</button>`:''}<button class="tbtn tbtn-del" onclick="delTask('${t._id}')">✕</button></div></div>`).join('');
+  });
+}
+function next(s){return s==='todo'?'inprogress':s==='inprogress'?'done':s;}
+function prev(s){return s==='done'?'inprogress':s==='inprogress'?'todo':s;}
+function moveTask(id,status){fetch(`/api/tasks/${id}`,{method:'PATCH',headers:{'Authorization':`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({status})}).then(r=>r.json()).then(t=>{socket.emit('task_moved',{taskId:id,status});const i=tasks.findIndex(x=>x._id===id);if(i>=0)tasks[i]=t;renderTasks();});}
+async function delTask(id){await fetch(`/api/tasks/${id}`,{method:'DELETE',headers:{'Authorization':`Bearer ${token}`}});socket.emit('task_deleted',id);tasks=tasks.filter(t=>t._id!==id);renderTasks();}
+function openModal(){document.getElementById('taskModal').classList.add('open');}
+function closeModal(){document.getElementById('taskModal').classList.remove('open');}
+async function createTask(){
+  const title=document.getElementById('tTitle').value.trim();
+  if(!title)return alert('Title required');
+  const body={title,description:document.getElementById('tDesc').value.trim(),assignee:document.getElementById('tAss').value.trim()||'Unassigned',priority:document.getElementById('tPrio').value,status:'todo'};
+  try{const r=await fetch('/api/tasks',{method:'POST',headers:{'Authorization':`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body)});const t=await r.json();tasks.unshift(t);socket.emit('task_created',t);renderTasks();closeModal();['tTitle','tDesc','tAss'].forEach(id=>document.getElementById(id).value='');}catch(e){console.error(e);}
+}
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+window.onload=()=>{if(token&&username)go(token,username);};
+</script>
+</body>
+</html>
